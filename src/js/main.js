@@ -1,20 +1,46 @@
 const introScreen = document.getElementById('introScreen');
 const introBtn = document.getElementById('introBtn');
+const page = document.getElementById('page');
 const bgMusic = document.getElementById('bgMusic');
+const musicBtn = document.getElementById('musicBtn');
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-document.body.style.overflow = 'hidden';
+document.body.classList.add('locked');
+
+function playMusic() {
+    bgMusic.play().catch((err) => console.warn('Não foi possível tocar a música:', err));
+}
+
+function updateMusicBtn() {
+    const playing = !bgMusic.paused;
+    const key = playing ? 'music-pause' : 'music-play';
+    const label = translations[currentLang]?.[key] ?? (playing ? 'Pause music' : 'Play music');
+
+    musicBtn.classList.toggle('playing', playing);
+    musicBtn.setAttribute('aria-label', label);
+    musicBtn.title = label;
+}
 
 introBtn.addEventListener('click', () => {
     bgMusic.volume = 0.6;
-    bgMusic.play().catch((err) => console.warn('Não foi possível tocar a música automaticamente:', err));
+    playMusic();
 
     introScreen.classList.add('hidden');
-    document.body.style.overflow = '';
-
-    introScreen.addEventListener('transitionend', () => {
-        introScreen.classList.add('hidden');
-    }, { once: true });
+    document.body.classList.remove('locked');
+    page.inert = false;
+    musicBtn.hidden = false;
 });
+
+musicBtn.addEventListener('click', () => {
+    if (bgMusic.paused) {
+        playMusic();
+    } else {
+        bgMusic.pause();
+    }
+});
+
+bgMusic.addEventListener('play', updateMusicBtn);
+bgMusic.addEventListener('pause', updateMusicBtn);
 
 const openBtn = document.getElementById('openOverlay');
 const overlay = document.getElementById('overlay');
@@ -23,6 +49,7 @@ const responseArea = document.getElementById('responseArea');
 const yesBtn = document.getElementById('yesBtn');
 const noBtn = document.getElementById('noBtn');
 const backBtn = document.getElementById('backBtn');
+const closeBtn = document.getElementById('closeBtn');
 
 const heartsContainer = document.getElementById('heartsContainer');
 const heartColors = ['#ff8fa3', '#ff4d6d', '#ffb3c1', '#e0355a', '#ff6b81'];
@@ -50,12 +77,14 @@ function spawnHeart() {
 }
 
 function heartsRain() {
+    if (reduceMotion.matches) return;
+
     const start = Date.now();
     const totalDuration = 6000;
 
     function loop() {
         const elapsed = Date.now() - start;
-        if (elapsed > totalDuration) return;
+        if (elapsed > totalDuration || responseArea.hidden) return;
 
         const progress = elapsed / totalDuration;
         const intensity = Math.sin(Math.PI * Math.pow(progress, 0.55));
@@ -71,32 +100,43 @@ function heartsRain() {
     loop();
 }
 
+let scale = 1;
+
+openBtn.addEventListener('click', () => {
+    overlay.showModal();
+    document.body.classList.add('locked');
+});
+
 yesBtn.addEventListener('click', () => {
-    askArea.classList.add('invisible');
-    responseArea.classList.add('visible');
+    askArea.hidden = true;
+    responseArea.hidden = false;
+    backBtn.focus({ preventScroll: true });
     heartsRain();
 });
 
-openBtn.addEventListener('click', () => {
-    overlay.classList.add('visible');
-    document.body.style.overflow = 'hidden';
-});
-
-let scale = 1;
-
 noBtn.addEventListener('click', () => {
     scale += 0.15;
-
     yesBtn.style.setProperty('--scale', scale);
 });
 
-backBtn.addEventListener('click', () => {
-    responseArea.classList.remove('visible');
-    askArea.classList.remove('invisible');
+function resetQuestion() {
+    askArea.hidden = false;
+    responseArea.hidden = true;
+    heartsContainer.replaceChildren();
     scale = 1;
     yesBtn.style.setProperty('--scale', scale);
-    overlay.classList.remove('visible');
-    document.body.style.overflow = '';
+    document.body.classList.remove('locked');
+}
+
+function closeQuestion() {
+    overlay.close();
+    resetQuestion();
+}
+
+backBtn.addEventListener('click', closeQuestion);
+closeBtn.addEventListener('click', closeQuestion);
+overlay.addEventListener('close', () => {
+    if (!overlay.open) resetQuestion();
 });
 
 const revealEls = document.querySelectorAll('.reveal');
@@ -108,14 +148,15 @@ const revealObserver = new IntersectionObserver((entries) => {
             revealObserver.unobserve(entry.target);
         }
     });
-}, { threshold: 0.15, rootMargin: '0px 0px -40px 0px' });
+}, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
 
 revealEls.forEach((el) => revealObserver.observe(el));
 
 const lEnglishBtn = document.getElementById('lEnglish');
 const lRussianBtn = document.getElementById('lRussian');
+const lPortugueseBtn = document.getElementById('lPortuguese');
 
-const AVAILABLE_LANGS = ['en', 'ru'];
+const AVAILABLE_LANGS = ['en', 'ru', 'pt'];
 const LOCALES_PATH = 'src/locales/';
 
 const translations = {};
@@ -151,12 +192,29 @@ function applyLanguage(lang) {
         }
     });
 
-    lEnglishBtn.classList.toggle('active', lang === 'en');
-    lRussianBtn.classList.toggle('active', lang === 'ru');
+    document.querySelectorAll('[data-i18n-label]').forEach((el) => {
+        const text = translations[lang][el.dataset.i18nLabel];
+        if (text !== undefined) {
+            el.setAttribute('aria-label', text);
+        }
+    });
+
+    const monthYear = new Intl.DateTimeFormat(lang, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    document.querySelectorAll('.timeline-item time').forEach((el) => {
+        el.textContent = monthYear.format(new Date(el.dateTime + '-01T00:00:00Z'));
+    });
+
+    lEnglishBtn.setAttribute('aria-pressed', lang === 'en');
+    lRussianBtn.setAttribute('aria-pressed', lang === 'ru');
+    lPortugueseBtn.setAttribute('aria-pressed', lang === 'pt');
+
+    updateMusicBtn();
+    atualizarContador();
 }
 
 lEnglishBtn.addEventListener('click', () => applyLanguage('en'));
 lRussianBtn.addEventListener('click', () => applyLanguage('ru'));
+lPortugueseBtn.addEventListener('click', () => applyLanguage('pt'));
 
 loadTranslations()
     .then(() => applyLanguage(currentLang))
@@ -164,24 +222,62 @@ loadTranslations()
 
 
 const dataInicial = new Date("2026-05-17T21:21:54");
+const counter = document.getElementById('counter');
 
 function atualizarContador() {
-    const agora = new Date();
-    const diferenca = agora - dataInicial;
+    const total = Math.max(0, Math.floor((new Date() - dataInicial) / 1000));
+    const valores = [
+        ['day', Math.floor(total / 86400)],
+        ['hour', Math.floor(total / 3600) % 24],
+        ['minute', Math.floor(total / 60) % 60],
+        ['second', total % 60],
+    ];
 
-    if (diferenca < 0) {
-        document.getElementById("counter").textContent = "00:00:00:00";
-        return;
-    }
+    counter.replaceChildren(...valores.map(([unit, valor]) => {
+        const nome = new Intl.NumberFormat(currentLang, { style: 'unit', unit, unitDisplay: 'long' })
+            .formatToParts(valor)
+            .find((part) => part.type === 'unit').value;
 
-    const dias = Math.floor(diferenca / (1000 * 60 * 60 * 24));
-    const horas = Math.floor((diferenca / (1000 * 60 * 60)) % 24);
-    const minutos = Math.floor((diferenca / (1000 * 60)) % 60);
-    const segundos = Math.floor((diferenca / 1000) % 60);
-
-    document.getElementById("counter").textContent =
-        `${dias}:${String(horas).padStart(2, "0")}:${String(minutos).padStart(2, "0")}:${String(segundos).padStart(2, "0")}`;
+        const bloco = document.createElement('div');
+        const numero = document.createElement('span');
+        const legenda = document.createElement('span');
+        numero.className = 'counter-value';
+        numero.textContent = valor;
+        legenda.className = 'counter-unit';
+        legenda.textContent = nome;
+        bloco.append(numero, legenda);
+        return bloco;
+    }));
 }
 
 atualizarContador();
 setInterval(atualizarContador, 1000);
+
+const bloquear = (e) => e.preventDefault();
+
+['gesturestart', 'gesturechange', 'gestureend', 'dblclick', 'contextmenu', 'selectstart', 'dragstart'].forEach((tipo) => {
+    document.addEventListener(tipo, bloquear, { passive: false });
+});
+
+['touchstart', 'touchmove'].forEach((tipo) => {
+    document.addEventListener(tipo, (e) => {
+        if (e.touches.length > 1 && e.cancelable) e.preventDefault();
+    }, { passive: false, capture: true });
+});
+
+window.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || e.metaKey) e.preventDefault();
+}, { passive: false });
+
+window.addEventListener('keydown', (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+
+    const zoom = ['+', '-', '=', '_', '0'].includes(e.key) || ['NumpadAdd', 'NumpadSubtract', 'Numpad0'].includes(e.code);
+    if (zoom || e.key.toLowerCase() === 'a') e.preventDefault();
+});
+
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+}
